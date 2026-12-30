@@ -1,7 +1,7 @@
 # Depeg strategy
 
 **A stablecoin depeg guard for the BYTEX trading engine.**
-**BYTEX Community strategy track entry by Agozie180 (Chiagozie Okafor).**
+**BYTEX Community strategy track entry by Agozie180.**
 
 > Stablecoins are where people park capital they cannot afford to lose:
 > salary, trading capital, business money, prize money. They trust the $1
@@ -292,7 +292,11 @@ identical.
 
 ## Author and disclosure
 
-Agozie180 (Chiagozie Okafor). AI assistance was used to draft the
+Agozie180. AI assistance was used to draft the
 strategy document and this README; the strategy was then validated and
 backtested as described, and every figure above is real engine output
 or labelled simulation, checked against the fills and records.
+
+## Licence
+
+Apache License 2.0. See the `LICENSE` file in the repository root.
