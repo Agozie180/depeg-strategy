@@ -4,7 +4,10 @@
 Replicates the strategy tiers on Binance archive 1m klines:
 start 10,000 base stablecoin; close < tier1 sells half; close < tier2 sells
 rest; re-entry after 60 consecutive 1m closes >= 0.999 (scaled by timeframe:
-60 bars at 1m, 4 at 15m, 1 at 1h/1d) buying with 99% of USDT. Fee 0.1% per
+60 bars at 1m, 4 at 15m, 1 at 1h/1d) AND at least 1,440 minutes after the
+full exit (24h cooldown, scaled by timeframe), buying with 99% of USDT.
+Tick evaluation in the engine document is NOT replicated (bar closes only).
+Fee 0.1% per
 trade, fill at candle close. Higher-timeframe regime conditions of the
 engine document are NOT replicated here; this is labelled simulation and is
 cross-checked against the engine USD1 result in summary.md.
@@ -66,28 +69,33 @@ def resample(rows, minutes):
     if bucket: out.append((bucket[1], bucket[2], bucket[3]))
     return out
 
-def simulate(rows, tier1, tier2, tf):
+def simulate(rows, tier1, tier2, tf, confirm=1, slip_bps=0, fee_rate=None):
     base, usdt, fees = 10000.0, 0.0, 0.0
-    phase, hold = "holding", 0
+    phase, hold, below, cool = "holding", 0, 0, 0
+    fee_rate = FEE if fee_rate is None else fee_rate
+    cooldown_bars = max(1, 1440 // TF_MIN[tf])
     need = max(1, 60 // TF_MIN[tf])
     exits, reentries, false_exits = [], 0, 0
     min_close = min(r[2] for r in rows); min_low = min(r[1] for r in rows)
     for ts, low, close in rows:
-        if phase == "holding" and close < tier1:
-            qty = base / 2; proceeds = qty * close; fee = proceeds * FEE
+        if phase == "holding":
+            below = below + 1 if close < tier1 else 0
+        if phase == "holding" and (close < tier2 or below >= confirm):
+            qty = base / 2; proceeds = qty * close * (1 - slip_bps / 10000); fee = proceeds * fee_rate
             base -= qty; usdt += proceeds - fee; fees += fee
             exits.append((ts, close, qty)); phase = "reduced"
             if close >= tier2: pass
         if phase == "reduced" and close < tier2:
-            qty = base; proceeds = qty * close; fee = proceeds * FEE
+            qty = base; proceeds = qty * close * (1 - slip_bps / 10000); fee = proceeds * fee_rate
             base -= qty; usdt += proceeds - fee; fees += fee
-            exits.append((ts, close, qty)); phase = "exited"; hold = 0
+            exits.append((ts, close, qty)); phase = "exited"; hold = 0; cool = 0
         elif phase == "exited":
+            cool += 1
             hold = hold + 1 if close >= 0.999 else 0
-            if hold >= need:
-                spend = usdt * 0.99; fee = spend * FEE
+            if hold >= need and cool > cooldown_bars:
+                spend = usdt * 0.99; fee = spend * fee_rate
                 base += (spend - fee) / close; usdt -= spend; fees += fee
-                reentries += 1; phase = "holding"; hold = 0
+                reentries += 1; phase = "holding"; hold = 0; below = 0
     final = rows[-1][2]
     end_value = usdt + base * final
     return dict(exits=exits, reentries=reentries, fees=fees, end_value=end_value,
@@ -125,6 +133,29 @@ def main():
     with open(out_csv, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(records[0].keys())); w.writeheader(); w.writerows(records)
     print(f"{len(records)} records -> {out_csv}")
+    # Sensitivity: slippage, fees, tier-1 confirmation (1m, base tiers, 20 windows)
+    sens = []
+    scenarios = ([("slippage_bps", s, dict(slip_bps=s)) for s in (0, 10, 25, 50, 100)]
+                 + [("fee_rate", f, dict(fee_rate=f)) for f in (0.0005, 0.001, 0.002)]
+                 + [("confirm_bars", c, dict(confirm=c)) for c in (1, 2, 3, 5, 10)])
+    for kind, value, kw in scenarios:
+        diffs, fees, false_exits = [], 0.0, 0
+        for coin, pair, month, wkind in WINDOWS:
+            r = simulate(load(data_dir, pair, month), BASE[0], BASE[1], "1m", **kw)
+            diffs.append((coin, month, r["end_value"] - r["hold_end"]))
+            fees += r["fees"]
+            if wkind == "normal" and r["exits"]:
+                false_exits += 1
+        sens.append({"scenario": kind, "value": value,
+                     "sum_guard_vs_hold": round(sum(d for _, _, d in diffs), 2),
+                     "sum_excl_ust_collapse": round(sum(d for c, m, d in diffs if not (c == "UST" and m == "2022-05")), 2),
+                     "ust_collapse_diff": round([d for c, m, d in diffs if c == "UST" and m == "2022-05"][0], 2),
+                     "total_fees_usdt": round(fees, 2), "false_exit_normal_windows": f"{false_exits}/9"})
+    sens_path = os.path.join(os.path.dirname(os.path.abspath(out_csv)), "sensitivity.csv")
+    with open(sens_path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(sens[0].keys())); w.writeheader(); w.writerows(sens)
+    print(f"{len(sens)} sensitivity rows -> {sens_path}")
+    for s in sens: print(s)
     base_recs = [r for r in records if (r["tier1"], r["tier2"]) == BASE and r["timeframe"] == "1m"]
     for r in base_recs:
         print(r["stablecoin"], r["window"], r["window_kind"][:28], "minlow", r["min_low"],
