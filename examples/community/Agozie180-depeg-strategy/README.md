@@ -1,5 +1,20 @@
 # Depeg strategy
 
+<p align="center">
+  <img src="assets/logo.png" alt="Depeg strategy logo" width="160">
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/BYTEX-Community%20strategy-purple" alt="BYTEX Community strategy">
+  <img src="https://img.shields.io/badge/Strategy-JSON%20document%20v2-teal" alt="Strategy JSON document v2">
+  <img src="https://img.shields.io/badge/Validate-passing-brightgreen" alt="documents validate passing">
+  <img src="https://img.shields.io/badge/Timeframes-1m%20%7C%2015m%20%7C%201h%20%7C%2024h%20%7C%207d%20%7C%201M-blue" alt="Timeframes">
+  <img src="https://img.shields.io/badge/Evidence-160%20records%20%7C%209%20stablecoins-orange" alt="Evidence 160 records 9 stablecoins">
+  <img src="https://img.shields.io/badge/Backtest-reproducible-brightgreen" alt="Backtest reproducible">
+  <img src="https://img.shields.io/badge/Market-USD1%2FUSDT%20Binance-yellow" alt="Market USD1 USDT Binance">
+</p>
+
 **A stablecoin depeg guard for the BYTEX trading engine.**
 **BYTEX Community strategy track entry by Agozie180.**
 
