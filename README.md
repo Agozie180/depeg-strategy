@@ -6,10 +6,11 @@
 > Stablecoins are where people park capital they cannot afford to lose:
 > salary, trading capital, business money, prize money. They trust the $1
 > peg and stop watching the chart. Depeg strategy watches it for them,
-> every minute, across six timeframes, and exits early in tiers when the
-> market price breaks away from $1 — before a bad hour becomes a total
-> loss. It is insurance, not a profit strategy, and this README measures
-> both what the insurance costs and what it saves.
+> every minute, across six timeframes, and exits in tiers when the
+> market price breaks away from $1. In some measured events that reduced
+> loss; in others it cost money versus holding. It is not a profit
+> strategy and it does not guarantee protection. This README measures
+> both outcomes and states the limits plainly.
 
 | | |
 | --- | --- |
@@ -21,7 +22,7 @@
 | **Exit tiers** | Sell half below $0.995, sell the rest below $0.990 |
 | **Re-entry** | Only after peg recovery holds across all timeframes |
 | **Evidence** | 1 BYTEX engine backtest + 160 measured records, 9 stablecoins |
-| **Headline result** | UST collapse: saved 7,449 USDT of 10,000. Recovering depegs: median cost 94.31 USDT per 10,000 vs holding |
+| **Headline result** | UST collapse: saved 7,449 USDT of 10,000. Recovering depegs: median cost 92.45 USDT per 10,000 vs holding |
 
 ---
 
@@ -52,8 +53,8 @@ Three facts make this a community problem, not a trader problem:
    is already gone.
 3. **Redemption at $1 is not available to everyone.** For USD1, direct
    redemption was limited to eligible issuer customers. Retail holders
-   only have the market. A market exit rule is the protection they can
-   actually use.
+   only have the market. A market exit rule is one option they can actually use,
+   with the limits in section 7.
 
 ## 2. The solution
 
@@ -63,8 +64,9 @@ when the peg breaks — then buys back only after the peg has demonstrably
 recovered.
 
 It does **not** try to profit from a depeg. It does **not** guarantee
-exit at par. It trades a small, measured insurance premium in depegs
-that recover for protection against the depeg that does not.
+exit at par. In the measured sample it cost money in most recovering depegs and
+reduced loss in the one collapse. Whether that trade-off is worth it
+depends on the holder; the numbers below are the basis for deciding.
 
 Deviation is measured against the $1 peg:
 
@@ -73,15 +75,18 @@ depeg_bps = (1 - price) x 10,000
 $0.995 = 50 bps below peg      $0.990 = 100 bps below peg
 ```
 
-All comparisons use candle closes, so a single wick does not trigger an
-exit.
+Bar comparisons use candle closes. In live/paper running the document
+also evaluates on quote/trade ticks (`evaluation: either`, `data.price`),
+so a tick below a tier can trigger before the 1m candle closes. That
+tick path is **not** proven by the bar-data backtest, and a single bad
+tick print can cause a false exit. See Limitations.
 
 ### How it works
 
 ```
                  HOLDING 10,000 stablecoin
                           |
-        1m close < $0.995 ? ---- no ----> keep holding, keep watching
+        tick or 1m close < $0.995 ? ---- no ----> keep holding, keep watching
                           | yes
                  SELL HALF (5,000)  ->  REDUCED
                           |
@@ -89,7 +94,7 @@ exit.
                           | yes
                  SELL THE REST      ->  EXITED (holding USDT)
                           |
-        peg recovered on 1m (60 bars >= $0.999)
+        24h cooldown passed + peg recovered on 1m (60 bars >= $0.999)
         + 15m/1h >= $0.999 + 1d/1w/1M >= $0.998 ?
                           | yes
                  BUY BACK with 99% of USDT  ->  HOLDING
@@ -106,6 +111,7 @@ timeframe is the trigger; slower timeframes never delay an exit.
 
 | Timeframe | Role | Rule |
 | --- | --- | --- |
+| **tick** | Live intrabar trigger | Tick price < $0.995 / < $0.990 fires the same tiers before the 1m close. Live/paper only; not in bar backtest data. |
 | **1m** | Fast exit trigger | Close < $0.995 sells half. Close < $0.990 sells the rest. |
 | **15m** | Confirmation / backup | Same $0.995 / $0.990 tiers if the 1m feed gaps. |
 | **1h** | Confirmation / backup | Same $0.995 / $0.990 tiers. |
@@ -118,40 +124,51 @@ straight through both tiers in one bar, both sell orders fire and the
 full holding exits at the gapped price — the tiers help when price
 travels through them, they cannot invent a price that never traded.
 
-**Re-entry (all must hold):** 1m close >= $0.999 for 60 consecutive
-bars, 15m close >= $0.999, 1h close >= $0.999, and the latest 1d, 1w
-and 1M closes all >= $0.998. Then buy back with 99% of free USDT.
+**Re-entry (all must hold):** at least 1,440 primary (1m) bars — 24h —
+have passed since the full exit filled, 1m close >= $0.999 for 60
+consecutive bars, 15m close >= $0.999, 1h close >= $0.999, and the
+latest 1d, 1w and 1M closes all >= $0.998. Then buy back with 99% of
+free USDT. The cooldown is whipsaw mitigation, not proof against a
+second depeg.
 
-**Sizing and risk:** fixed tiers sized to the 10,000 starting balance
-(5,000 + 5,000); scale the quantities to the amount actually held. One
+**Sizing and risk:** tier quantity is the document parameter
+`tierQuantity` (default 5,000, half of the 10,000 backtest holding).
+Set it to half the amount actually held before running, and reset it
+after every re-entry, because the bought-back amount differs from the
+original holding. Dynamic percent-of-holding sizing was tested and is
+**not supported for a held starting balance** in this document format:
+`act.scaleOut`/`act.close` produced 0 orders and `data.position`
+quantity was 0, because a starting balance is not an open position;
+`percentOfBalance` sizes from free quote balance, which starts at 0.
+A 2,500-balance run with `tierQuantity` 1,250 was verified in the
+engine (3 orders, ending 2,452.57 USD1 + 22.30135237 USDT). One
 instrument, no leverage, no shorting, market orders only. The validator
-reports one `NO_EXIT` warning because the exit is expressed as tiered
-sell orders in phases, not a `risk.exit` node attached to an opened
-position — the starting balance is held, not opened by the strategy.
-The warning is expected and explained here rather than hidden.
+reports two warnings: `NO_EXIT` (exit is tiered sells in phases, not a
+`risk.exit` node on an opened position) and tick evaluation cost/data
+requirement. Both are expected and explained here rather than hidden.
 
 ## 3. Why the community would use this
 
-1. **It protects parked capital, not trading capital.** Salary, savings,
+1. **It is aimed at parked capital, not trading capital.** Salary, savings,
    business float, hackathon prizes — money held in stablecoins
    precisely because it must not move.
 2. **It is awake when the holder is not.** 1-minute monitoring, tiered
    exit, no headline needed.
 3. **The cost is measured, not marketed.** Across five clean depeg
-   events, the median cost versus holding was 94.31 USDT per 10,000.
+   events, the median cost versus holding was 92.45 USDT per 10,000.
    In the one collapse, it saved 7,449 USDT. A user can decide with
-   real numbers whether the insurance is worth it.
+   real numbers whether the cost is worth it.
 4. **Rules are simple and checkable.** Two price tiers, one re-entry
    rule, no prediction, no signal seller, no black box. Anyone can
    rerun the backtest and the 160-record evidence pack.
-5. **It uses BYTEX as intended.** One JSON document, same behaviour in
-   backtest, sandbox and live, portable across the venues BYTEX
-   supports. Retargeting to another stablecoin pair is an instrument
-   edit plus resizing the tiers.
+5. **It uses BYTEX as intended.** One JSON document, backtest and sandbox/live document, portable in principle across
+   venues BYTEX supports (only Binance USD1/USDT was tested here).
+   Retargeting to another pair is an instrument edit plus resetting
+   `tierQuantity`; it was not tested for other pairs in the engine.
 
 Who should **not** use it: holders who can redeem directly with the
 issuer at $1, and holders who fully trust their stablecoin and would
-rather carry collapse risk than pay the insurance premium in recovering
+rather carry collapse risk than pay the measured cost in recovering
 depegs. Both are legitimate choices; the evidence below lets each
 holder make it with open eyes.
 
@@ -167,19 +184,20 @@ the 28 Nov depeg to $0.94.
   below the $0.995 tier. False-exit cost in this window: zero.
 - **28 Nov 2026:** sold 5,000 USD1 at **0.99488** (06:30:59 UTC, 1m
   close broke 50 bps), sold 5,000 at **0.98722** (06:41:59 UTC, 100 bps
-  tier), bought back 9,808.44 USD1 at 0.99920–0.99930 after peg
-  recovery (from 17:41:59 UTC).
-- **Ending balances:** 9,808.44 USD1 + 89.52115792 USDT. Total fees
-  19.71176708 USDT. Valued at the final close: **9,897.86 USDT**
-  against 10,000 at par. 3 orders, 6 fills, 95,232 bars processed.
+  tier), bought back 9,810.31 USD1 at 0.99910–0.99915 after peg
+  recovery and the 24h cooldown (29 Nov, from 10:49:59 UTC).
+- **Ending balances:** 9,810.31 USD1 + 89.23630686 USDT. Total fees
+  19.71205164 USDT. Valued at the final close (0.99999): **9,899.45
+  USDT** against 10,000 at par. 3 orders, 11 fills, 95,232 bars.
 - **Honest comparison:** holding marked **9,400 USDT** at the $0.94
   trough; the guard had already received 9,900.59 USDT after sell
   fees. But USD1 recovered, so holding to the end was worth 9,999.90
-  USDT and the guard **cost about 102 USDT** versus waiting. That is
-  the insurance premium in a V-shaped depeg, stated plainly.
+  USDT and the guard **cost about 100 USDT** versus waiting in this V-shaped depeg.
 
-Backtest run twice from clean output: identical figures (only timing
-fields differ). `result.json` is the engine's own output.
+Engine per-currency maximum drawdown: 597.56595594 USDT and 0 USD1
+(USDT equity starts at 0, so this is not a portfolio drawdown
+percentage). Backtest run twice from clean output: identical figures
+(only timing fields differ). `result.json` is the engine's own output.
 
 ### 4.2 Expanded evidence: 160 records, 9 stablecoins
 
@@ -188,8 +206,9 @@ contains **160 measured records**: 9 stablecoins with real Binance
 archive data (USD1, USDC, TUSD, FDUSD, UST, USDe, BUSD, USDP, RLUSD),
 20 event and normal windows, timeframes 1m/15m/1h/1d, and five
 threshold variants. Simulation records are labelled as simulation,
-cross-checked against the engine result above (0.08% difference,
-explained by fill model). Full method, sources, checksums and the
+cross-checked against the engine result above (simulation 9,907.45 vs
+engine valued 9,899.45 USDT, 8.00 USDT / 0.08% difference, explained
+by close fills vs engine bar-path fills and re-entry timing). Full method, sources, checksums and the
 complete table: `evidence/summary.md`, `evidence/records.csv`,
 `evidence/simulate.py`, `evidence/checksums.txt`.
 
@@ -199,11 +218,11 @@ Guard vs holding, base tiers $0.995/$0.990, 1m, 10,000 start:
 | --- | ---: | ---: | ---: | ---: |
 | UST collapse, May 2022 | 0.225 | 9,907.08 | 2,457.79 | **+7,449.29** |
 | TUSD, Jan 2024 | 0.9551 | 9,914.08 | 9,879.00 | +35.08 |
-| USD1, Nov 2026 | 0.94 | 9,905.59 | 9,999.90 | −94.31 |
+| USD1, Nov 2026 | 0.94 | 9,907.45 | 9,999.90 | −92.45 |
 | FDUSD, Apr 2025 | 0.8726 | 9,847.03 | 9,984.00 | −136.97 |
-| USDe, Oct 2025 | 0.65 | 9,682.63 | 9,993.00 | −310.37 |
+| USDe, Oct 2025 | 0.65 | 9,681.67 | 9,993.00 | −311.33 |
 
-- Median across the five clean events: **−94.31 USDT** (the premium).
+- Median across the five clean events: **−92.45 USDT**.
 - False exits: **2 of 9** normal windows (costs 14.97 and 58.95 USDT).
 - Gap risk is real: USDe's first 1m close below $0.995 was **$0.9700**.
   Both tiers filled there. Early exit reduces loss; it does not erase it.
@@ -243,9 +262,9 @@ dotnet run --project src/Bytex.Cli -- backtest \
   --output ./reports
 ```
 
-Expected: validation passes with one explained `NO_EXIT` warning;
-backtest ends at 9,808.44 USD1 + 89.52115792 USDT, fees
-19.71176708 USDT, matching `result.json`. Run it twice: figures are
+Expected: validation passes with two explained warnings (`NO_EXIT`, tick evaluation);
+backtest ends at 9,810.31 USD1 + 89.23630686 USDT, fees
+19.71205164 USDT, matching `result.json`. Run it twice: figures are
 identical.
 
 ## 6. Files in this entry
@@ -259,25 +278,33 @@ identical.
 | `usd1usdt-instrument.json` | Instrument definition (fee assumption stated) |
 | `evidence/summary.md` | 160-record method, findings, exclusions, sources |
 | `evidence/records.csv` | All 160 measured records |
+| `evidence/sensitivity.csv` | Slippage, fee and confirmation sensitivity (13 rows) |
 | `evidence/simulate.py` | Reproduction script for the evidence records |
 | `evidence/checksums.txt` | SHA-256 for every archive used |
 | `verification.md` | Verification log: every check run and its outcome |
 | `AUDIT.md` | Independent audit against track requirements, fixes made |
 
-## 7. Limitations, stated plainly
+## 7. Limitations — what was fixed, what was not
 
-- **Exit at par is not guaranteed.** A gap from $1.00 to $0.94 fills at
-  the gapped price. Tiers help only when price travels through them.
-- **Real fills can be worse.** Thin books, wide spreads, venue outages
-  and withdrawal halts during a depeg are not modelled.
-- **Converting to USDT swaps peg risk**, it does not remove it. It is a
-  flight to the more liquid peg, not to cash.
-- **One venue's price is watched.** A venue-specific dislocation can
-  trigger an exit while the peg is intact elsewhere, and vice versa.
-- **Fixed tiers assume a 10,000 holding.** Resize before use.
-- **In most recovering depegs measured, the guard cost more than
-  holding.** That is the premium. Anyone selling this as free
-  protection is overstating it; this entry does not.
+This section is deliberately detailed. "Fixed" means changed in the
+document and retested. "Partially" means mitigated or measured, not
+solved. "Cannot fix" means the document format or the market does not
+allow it, and claiming otherwise would be overstating.
+
+| Limitation | Status | What was done | What remains / measured impact |
+| --- | --- | --- | --- |
+| Price gaps through both tiers (USDe first 1m close below $0.995 was $0.9700) | Partially | Tick evaluation (`either` + `data.price`) added so live/paper running can fire intrabar, before the 1m close. Limit-order floor was rejected: a limit sell at e.g. $0.98 in a gap to $0.94 simply does not fill and leaves the holder in. | A true gap still fills at the gapped price; no rule invents a price that never traded. Tick path is not proven by the bar-data backtest (identical figures with and without it, because the catalog has bars only), needs tick data live, and one bad tick print can false-exit. |
+| Real slippage, spread, thin book, venue outage not modelled | Partially (measured) | Sensitivity in `evidence/sensitivity.csv`: adverse exit slippage 10/25/50/100 bps across 20 windows. | At 50 bps slippage the 20-window sum falls from +5,637.54 to +5,222.89 USDT and the excl.-UST sum from −1,811.76 to −2,176.86. Outages and withdrawal halts cannot be modelled from klines at all; if the venue is down, the strategy cannot exit there. |
+| Single venue price | Cannot fix in this entry | Checked document support: orders act on the primary instrument only (`act.order` has no instrument parameter). A second instrument can be watched, but confirming on it delays exit and OR-ing it adds false exits. | Venue-specific dislocation can false-exit, or a depeg elsewhere can be missed. Future design: watch a second venue/pair, exit immediately on tier 2 anywhere, require second-venue agreement only for tier 1 — that design is **not** implemented or tested here. |
+| Converting into USDT swaps peg risk | Cannot fix in this pair | Checked: a split exit into a second quote (e.g. USDC) is not expressible, because orders act on the primary instrument only. | If USDT depegs at the same time, proceeds lose value too. USDT's own deviations are the risk converted into. Mitigation is outside this document: redeem to fiat or split manually. |
+| Fixed 5,000 tiers assume 10,000 holding | Partially | `tierQuantity` parameter added (default 5,000). Dynamic sizing tested in engine: `act.scaleOut`/`act.close` gave 0 orders, `data.position` quantity 0, `percentOfBalance` sizes from free quote (starts 0) — none work for a held starting balance. 2,500-balance run with `tierQuantity` 1,250 verified. | Operator must set `tierQuantity` to half the holding before running and reset it after each re-entry (bought-back amount differs). The document does not do this automatically; forgetting means under- or over-selling. |
+| False exits (2 of 9 normal windows) | Measured, not adopted | Tier-1 confirmation tested in simulation: 2 bars → 1/9 false, 3 bars → 0/9 false. | Confirmation delays real exits: USD1 cost worsens −92.45 → −117.43 at 3 bars, FDUSD −136.97 → −209.28; excl.-UST sum worsens −1,811.76 → −1,833.26. Not adopted, because fast exit is the point. False exits remain a real cost (14.97 and 58.95 USDT in the two windows). |
+| Fee/instrument assumption (venue fetch geo-blocked, HTTP 451) | Partially (measured) | Fee sensitivity: 0.05% / 0.1% / 0.2% in `evidence/sensitivity.csv`. | 20-window sum +5,702.95 / +5,637.54 / +5,506.78 USDT. Actual venue fees, minimums and tick size for a live account were not verified. |
+| Simulation is not the engine | Labelled and quantified | 160 records are simulation (close fills, no higher-timeframe regime, no tick path); 1 record is the engine backtest. Cross-check on USD1: simulation 9,907.45 vs engine valued 9,899.45 USDT. | 8.00 USDT (0.08%) difference on that event. Simulation direction is usable; last digits are not engine truth. |
+| Weekly/monthly regime data is stale by construction | Fixed for exit, cost measured for re-entry | Wiring verified: 1d/1w/1M conditions feed only the tier-2 OR and the re-entry AND. They can add an exit, never block one. | Re-entry can wait on a stale monthly close. Re-entry hold sensitivity: 15/60/240/1,440 minutes gave 20-window sums +5,633.58 / +5,637.54 / +5,629.80 / +5,616.27 (pre-cooldown simulation). Slow re-entry is a cost in recovering depegs. |
+| Re-entry into a broken peg / whipsaw | Partially | 24h cooldown after full exit added (`cond.time.afterBars`, 1,440 primary bars), on top of the 60-bar $0.999 hold and multi-timeframe recovery. | In simulation the cooldown changed the 20-window sum by +0.91 USDT — neutral in this sample, not proof. A second depeg after re-entry is still possible; max-re-entries caps made no difference in the sample (no window re-entered more than once). |
+| One engine event, one pair | Cannot fix here | Breadth evidence covers 9 stablecoins in simulation. | Engine proof is USD1/USDT on Binance, Oct–Nov 2026 only. Other pairs/venues in the engine are untested. |
+| In most recovering depegs measured, the guard cost more than holding | Stated, not hidden | Median −92.45 USDT per 10,000 across five clean events; only UST (collapse) and TUSD Jan 2024 were positive. | Anyone presenting this as free protection is overstating it. This entry does not. |
 
 ## 8. Requirements checklist
 
