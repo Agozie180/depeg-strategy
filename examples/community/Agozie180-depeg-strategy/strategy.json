@@ -2,7 +2,7 @@
   "schemaVersion": "2.0",
   "id": "depeg-strategy",
   "name": "Depeg strategy",
-  "description": "Capital-protection guard for a held dollar stablecoin: fast 1m exit tiers, 15m/1h confirmation, 1d/7d/1M peg-regime context, and a slow multi-timeframe re-entry. It reduces depeg loss; it does not guarantee exit at par.",
+  "description": "Loss-reduction guard for a held dollar stablecoin: tick and 1m exit tiers, 15m/1h backup triggers, 1d/7d/1M peg-regime context, 24h re-entry cooldown and slow multi-timeframe re-entry. It can reduce depeg loss in some events and cost money in others; it does not guarantee exit at par or protect capital in all cases.",
   "instruments": [
     {
       "ref": "primary",
@@ -59,7 +59,17 @@
       "source": "provider"
     }
   ],
-  "parameters": [],
+  "parameters": [
+    {
+      "name": "tierQuantity",
+      "type": "decimal",
+      "label": "Quantity per exit tier (base units, half the holding)",
+      "value": "5000",
+      "min": "0.01",
+      "max": "100000000",
+      "step": "0.01"
+    }
+  ],
   "nodes": [
     {
       "id": "bars_m1",
@@ -195,7 +205,9 @@
         "orderType": "market",
         "sizing": {
           "mode": "fixed",
-          "value": "5000"
+          "value": {
+            "$param": "tierQuantity"
+          }
         },
         "onlyWhenFlat": false
       }
@@ -208,7 +220,9 @@
         "orderType": "market",
         "sizing": {
           "mode": "fixed",
-          "value": "5000"
+          "value": {
+            "$param": "tierQuantity"
+          }
         },
         "onlyWhenFlat": false
       }
@@ -292,6 +306,41 @@
         },
         "onlyWhenFlat": false
       }
+    },
+    {
+      "id": "priceNow",
+      "type": "data.price"
+    },
+    {
+      "id": "tick50",
+      "type": "cond.compare",
+      "params": {
+        "op": "lt",
+        "value": "0.995"
+      }
+    },
+    {
+      "id": "tick100",
+      "type": "cond.compare",
+      "params": {
+        "op": "lt",
+        "value": "0.990"
+      }
+    },
+    {
+      "id": "tier2any",
+      "type": "cond.any"
+    },
+    {
+      "id": "exitCooldown",
+      "type": "cond.time.afterBars",
+      "params": {
+        "bars": 1440
+      }
+    },
+    {
+      "id": "reenterGated",
+      "type": "cond.all"
     }
   ],
   "edges": [
@@ -376,10 +425,6 @@
       "to": "sellHalf:trigger"
     },
     {
-      "from": "tier2:out",
-      "to": "sellRest:trigger"
-    },
-    {
       "from": "bars_m1:close",
       "to": "m1_ok:a"
     },
@@ -440,7 +485,43 @@
       "to": "reenter:b"
     },
     {
+      "from": "priceNow:value",
+      "to": "tick50:a"
+    },
+    {
+      "from": "priceNow:value",
+      "to": "tick100:a"
+    },
+    {
+      "from": "tick50:out",
+      "to": "tier1:d"
+    },
+    {
+      "from": "tier2:out",
+      "to": "tier2any:a"
+    },
+    {
+      "from": "tick100:out",
+      "to": "tier2any:b"
+    },
+    {
+      "from": "tier2any:out",
+      "to": "sellRest:trigger"
+    },
+    {
+      "from": "sellRest:filled",
+      "to": "exitCooldown:since"
+    },
+    {
       "from": "reenter:out",
+      "to": "reenterGated:a"
+    },
+    {
+      "from": "exitCooldown:out",
+      "to": "reenterGated:b"
+    },
+    {
+      "from": "reenterGated:out",
       "to": "buyBack:trigger"
     }
   ],
@@ -498,5 +579,6 @@
     "live": {
       "allowAiAnnotationConditions": false
     }
-  }
+  },
+  "evaluation": "either"
 }
