@@ -24,6 +24,32 @@
 | **Evidence** | 1 BYTEX engine backtest + 160 measured records, 9 stablecoins |
 | **Headline result** | UST collapse: saved 7,449 USDT of 10,000. Recovering depegs: median cost 92.45 USDT per 10,000 vs holding |
 
+
+## Submission summary (short version)
+
+- **Idea:** a stablecoin depeg guard for a holder. Exit early in tiers
+  when the market price breaks away from the $1 peg, re-enter only
+  after peg recovery holds. Loss-reduction, not profit, and not a
+  guarantee of exit at par.
+- **Market:** USD1/USDT spot on Binance in the backtest; starting
+  balance 10,000 USD1, 0 USDT.
+- **Timeframes:** 1m fast exit trigger, 15m and 1h confirmation/backup,
+  24h (1d), 7d (1w) and 1M (1mo) peg-regime context.
+- **Risk rules:** sell half below $0.995, sell the rest below $0.990,
+  one instrument, no leverage, no shorting, market orders only,
+  24h re-entry cooldown, re-entry only after multi-timeframe peg
+  recovery. Tier size is the `tierQuantity` parameter.
+- **Backtest:** `backtest.json` plus `result.json` (engine output).
+  Rerunning the config in section 5 reproduces the same figures:
+  3 orders, ending 9,810.31 USD1 + 89.23630686 USDT, fees
+  19.71205164 USDT.
+- **Validation:** `bytex documents validate` passes for
+  `strategy.json` (valid, 2 explained warnings: tick evaluation cost
+  and `NO_EXIT`, because exit is tiered sells in phases).
+- **Originality:** original strategy, not a copy of an existing
+  example with changed numbers. Existing examples are EMA-cross,
+  breakout-retest and support-bounce; this is a peg-deviation guard
+  with tiered exit and recovery re-entry.
 ---
 
 ## 1. The problem
